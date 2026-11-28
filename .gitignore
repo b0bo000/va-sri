@@ -4,3 +4,5 @@ data/*.csv
 experiments/
 output/
 *.pt
+.venv/
+.venv-pypots15/

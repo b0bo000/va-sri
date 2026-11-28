@@ -45,6 +45,7 @@ def main():
         out[d] = res
         print(d, {k: f"{st.mean(r[k] for r in res.values()):.4f}" for k in ("std_mse", "std_mae", "mse", "mae")}, flush=True)
     p = ROOT / "experiments/va_sri/final/linear_baseline.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, indent=2))
     print("wrote", p)
 

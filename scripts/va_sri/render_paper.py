@@ -76,7 +76,10 @@ def agg(getter, seeds, metric):
 
 
 def frozen(table, label):
-    for line in (V10 / table).read_text().splitlines():
+    source = V10 / table
+    if not source.is_file():
+        return None
+    for line in source.read_text().splitlines():
         cells = [c.strip() for c in line.strip().rstrip("\\").split("&")]
         if cells and cells[0] == label and len(cells) == 6:
             return [tuple(map(float, CELL.search(c).groups())) for c in cells[1:]]
@@ -192,7 +195,10 @@ CN_NOTE = {}
 def _csdi():
     """Per-seed CSDI-blocksup test rows of the CCFA v1 study (seeds 42-44, same masks, 50 samples)."""
     out = {}
-    for line in (ROOT / "experiments/ccfa_v1/results.md").read_text().splitlines():
+    results = ROOT / "experiments/ccfa_v1/results.md"
+    if not results.is_file():
+        return out
+    for line in results.read_text().splitlines():
         c = [x.strip() for x in line.strip().strip("|").split("|")]
         if len(c) == 14 and c[0] == "main" and c[2] == "block" and c[3] == "24" and c[5] == "CSDI-blocksup":
             out[(c[1].lower(), int(c[4]))] = dict(mse=float(c[7]), mae=float(c[9]), std_mse=float(c[10]), std_mae=float(c[12]))
@@ -201,7 +207,8 @@ def _csdi():
 
 CSDI = _csdi()
 G_CS = lambda d: (lambda s: CSDI.get((d, s)))
-LIN = json.loads((FIN / "linear_baseline.json").read_text())   # scripts/va_sri/linear_baseline.py
+LINEAR_RESULTS = FIN / "linear_baseline.json"
+LIN = json.loads(LINEAR_RESULTS.read_text()) if LINEAR_RESULTS.is_file() else {}
 OTHERS = ["ImputeFormer", "BRITS-strict", "MRNN-strict", "GPVAE-strict"]
 MAC = {}
 

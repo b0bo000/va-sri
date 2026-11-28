@@ -1,8 +1,10 @@
 """Write job lists for the VA-SRI phases.  python -m scripts.va_sri.make_jobs phase1"""
 from __future__ import annotations
 
+import argparse
 import json
-import sys
+import os
+import shlex
 from pathlib import Path
 
 PY = "python"   # interpreter used for every job
@@ -533,10 +535,114 @@ def phase2425():
     return phase24() + phase25()
 
 
+# Recent baselines (PyPOTS 1.5 in an isolated venv, so the PyPOTS 0.4.1 runs stay unchanged).
+PY_NEW = os.environ.get("PYPOTS15_PYTHON", "python")
+NEW_BACKBONES = ("timemixerpp", "itransformer")
+
+
+def new_backbone_job(model, ds, seed, lr, test):
+    name = f"{model}_{ds.lower()}_s{seed}_lr{lr}" + ("" if test else "_tune")
+    out = f"{EXP}/final/{name}"
+    fname = {"Weather": "weather.csv", "Electricity": "electricity.csv"}.get(ds, f"{ds}.csv")
+    threads = 2 if test else 4
+    args = ["env", f"OMP_NUM_THREADS={threads}", f"MKL_NUM_THREADS={threads}", PY_NEW, "-u", "-m", "scripts.va_sri.run_backbone2", "--model", model,
+            "--data_path", fname, "--seed", str(seed), "--lr", lr, "--epochs", str(EPOCHS[ds]),
+            *(() if test else ("--skip_test",))]
+    return {"name": name, "done": f"{out}/DONE",
+            "cmd": ["bash", "-c", f"mkdir -p {out} && " + shlex.join(args) + f" > {out}/log 2>&1 && touch {out}/DONE"]}
+
+
+def phase26():
+    """Tuning of the recent baselines exactly as phase20: lr in {3e-4, 1e-3, 2e-3}, ETTh2/ETTm1
+    validation, seed 42, no test."""
+    return [new_backbone_job(m, ds, 42, lr, False) for m in NEW_BACKBONES for ds in ("ETTh2", "ETTm1")
+            for lr in ("3e-4", "1e-3", "2e-3")]
+
+
+def phase27():
+    """Reproduce the test runs using the recorded validation choices from phase 26."""
+    selected = {"timemixerpp": "3e-4", "itransformer": "1e-3"}
+    return [new_backbone_job(model, ds, seed, lr, True) for model, lr in selected.items()
+            for seed in MAIN_SEEDS for ds in MAIN_DATASETS]
+
+
+def scratch_jobs(tag, datasets, seeds, threads, *, test=True, lr="0.001", mae=None,
+                 select="std_mse", vga="beta_g", no_identity=False, block_len=24,
+                 mask_mode="block", input_fill="skeleton", output="residual"):
+    """Expand a from-scratch experiment across its recorded datasets and seeds."""
+    jobs = []
+    for ds in datasets:
+        for seed in seeds:
+            name = f"ft_{ds.lower()}_s{seed}_none_{vga}_{tag}"
+            out = f"{EXP}/runs/{name}"
+            args = [PY, "-u", "-m", "scripts.va_sri.train", "--dataset", ds, "--seed", str(seed), "--vga", vga]
+            if no_identity:
+                args.append("--no-identity")
+            if test:
+                args.append("--eval-test")
+            args += ["--epochs", str(EPOCHS.get(ds, 100)), "--patience", "0", "--schedule", "const", "--ema", "0.999",
+                     "--block-len", str(block_len), "--mask-mode", mask_mode, "--input-fill", input_fill, "--unweighted"]
+            if lr is not None:
+                args += ["--lr", lr]
+            if ds == "Electricity":
+                args += ["--micro-batch", "16"]
+            if mae is not None:
+                args += ["--mae-weight", mae]
+            args += ["--select", select, "--output", output, "--device", "cuda", "--out", out]
+            command = ["env", f"OMP_NUM_THREADS={threads}", f"MKL_NUM_THREADS={threads}", *args]
+            log_path = shlex.quote(f"{out}.log")
+            jobs.append({"name": name, "done": f"{out}/result.json", "cmd": [
+                "bash", "-c", f"mkdir -p {EXP}/runs && {shlex.join(command)} > {log_path} 2>&1"]})
+    return jobs
+
+
+def scratch_ablations(prefix, weight, threads):
+    jobs = []
+    for length in (12, 48):
+        jobs += scratch_jobs(f"{prefix}_b{length}", MAIN_DATASETS, SEEDS, threads, mae=weight, block_len=length)
+    jobs += scratch_jobs(f"{prefix}_noid", MAIN_DATASETS, SEEDS, threads, mae=weight, no_identity=True)
+    jobs += scratch_jobs(f"{prefix}_novga", MAIN_DATASETS, SEEDS, threads, mae=weight, vga="off")
+    for mode in ("block_shared", "partial", "mixed"):
+        jobs += scratch_jobs(f"{prefix}_{mode}", ("ETTh2", "Weather"), SEEDS, threads, mae=weight, mask_mode=mode)
+    return jobs
+
+
+def phase28():
+    """From-scratch validation sweep, MSE-only comparison and earlier MAE-weight-1 controls."""
+    # The original 3e-4 arm chose the epoch by original-scale MSE; the other tuning arms used standardized MSE.
+    jobs = scratch_jobs("ema_uw", DEV, SEEDS, 4, test=False, lr=None, select="mse")
+    for name, lr, mae in (("lr1e-4", "0.0001", None), ("lr1e-3", "0.001", None),
+                          ("lr2e-3", "0.002", None), ("lr1e-3_mae0.5", "0.001", "0.5"),
+                          ("lr1e-3_mae1", "0.001", "1.0")):
+        jobs += scratch_jobs(f"ema_uw_{name}", DEV, TUNE_SEEDS, 4, test=False, lr=lr, mae=mae)
+    jobs += scratch_jobs("final", MAIN_DATASETS, MAIN_SEEDS, 4)
+    jobs += scratch_jobs("final2", MAIN_DATASETS, (45, 46), 4, mae="1.0")
+    jobs += scratch_jobs("final2", ("Electricity",), SEEDS, 4, mae="1.0")
+    return jobs + scratch_ablations("f2", "1.0", 4)
+
+
+def phase29():
+    """Final no-pretraining results, MAE-weight-0.5 ablations and MSE-only controls."""
+    jobs = scratch_jobs("final3", MAIN_DATASETS, MAIN_SEEDS, 2, mae="0.5")
+    jobs += scratch_jobs("final3", ("Electricity",), SEEDS, 2, mae="0.5")
+    jobs += scratch_jobs("final", MAIN_DATASETS, MAIN_SEEDS, 2)
+    jobs += scratch_ablations("f3", "0.5", 2)
+    for arm, inp, out in (("e00", "zero", "absolute"), ("e10", "skeleton", "absolute"),
+                          ("e01", "zero", "residual")):
+        jobs += scratch_jobs(f"f3_{arm}", MAIN_DATASETS, SEEDS, 2, mae="0.5", input_fill=inp, output=out)
+    return jobs
+
+
 if __name__ == "__main__":
-    phase = sys.argv[1]
-    jobs = {"phase1": phase1, "phase1b": phase1b, "phase2": phase2, "phase3": phase3, "phase4": phase4, "phase6": phase6,
-            "phase7": phase7, "phase8": phase8, "phase78": phase78, "phase9": phase9, "phase10": phase10, "phase11": phase11, "phase12": phase12, "phase13": phase13, "phase14": phase14, "phase15": phase15, "phase16": phase16, "phase17": phase17, "phase18": phase18, "phase19": phase19, "phase20": phase20, "phase21": phase21, "phase22": phase22, "phase23": phase23, "phase24": phase24, "phase25": phase25, "phase2425": phase2425}[phase]()
+    phases = {fn.__name__: fn for fn in (
+        phase1, phase1b, phase2, phase3, phase4, phase6, phase7, phase8, phase78, phase9,
+        phase10, phase11, phase12, phase13, phase14, phase15, phase16, phase17, phase18,
+        phase19, phase20, phase21, phase22, phase23, phase24, phase25, phase2425,
+        phase26, phase27, phase28, phase29)}
+    parser = argparse.ArgumentParser(description="Write an experiment manifest from the repository root.")
+    parser.add_argument("phase", choices=phases)
+    phase = parser.parse_args().phase
+    jobs = phases[phase]()
     path = Path(f"{EXP}/{phase}_jobs.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(jobs, indent=2))

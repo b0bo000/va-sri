@@ -33,6 +33,7 @@ def main():
                 s = linear_interp_torch(x[..., :c], x[..., c:]).double()
                 sk += float(((s - tr) ** 2 * t).sum()); mz += float((tr ** 2 * t).sum()); n += float(t.sum())
             res[ds][str(bl)] = (sk / n, mz / n)        # (skeleton, training mean = 0 after standardization)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(res, indent=1))
     print("wrote", OUT)
 
