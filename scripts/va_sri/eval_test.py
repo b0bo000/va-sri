@@ -27,9 +27,7 @@ def main(runs):
         cfg = json.loads((run / "config.json").read_text())
         _, _, test, scaler = load_splits(cfg["dataset"])
         channels = test.shape[1]
-        model = VASRI(channels, seed=cfg["seed"], identity=not cfg["no_identity"], vga=cfg["vga"],
-                      input_fill=cfg.get("input_fill", "skeleton"), output=cfg.get("output", "residual"))
-        model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["model"])
+        model = VASRI.from_run(channels, cfg, run / "best.pt")
         model.to(device)
         kw = mask_kwargs(argparse.Namespace(**cfg))
         std = torch.as_tensor(scaler.std, dtype=torch.float64, device=device)

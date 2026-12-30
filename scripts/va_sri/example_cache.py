@@ -48,8 +48,7 @@ def build():
     _, _, test, _ = load_splits("ETTh2")
     c = test.shape[1]
     loader = make_loader(ImputationDataset(test, mode="test", **mask_kwargs(argparse.Namespace(**cfg))), False, 0)
-    va = VASRI(c, seed=cfg["seed"], identity=not cfg["no_identity"], vga=cfg["vga"])
-    va.load_state_dict(torch.load(RUN / "best.pt", map_location="cpu", weights_only=True)["model"])
+    va = VASRI.from_run(c, cfg, RUN / "best.pt")
     va.eval()
     sa = SAITS(n_steps=96, n_features=c, n_layers=3, d_model=128, d_ffn=256, n_heads=4, d_k=32, d_v=32,
                dropout=0.1, attn_dropout=0.0, ORT_weight=1.0, MIT_weight=1.0, batch_size=64, epochs=1,

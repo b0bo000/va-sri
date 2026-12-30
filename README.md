@@ -2,15 +2,30 @@
 
 VA-SRI fills each gap by linearly interpolating between its visible boundaries, then learns a correction to that estimate. The encoder applies attention along time and across variables. The final output preserves every visible value. The paper trains VA-SRI from random initialization on each dataset.
 
+## Reproduce the attention-axis comparison (Table B4)
+
+Run this command from the repository root with Python 3.10 or later. It uses the [15 paired test scores](results/axis_pairs.csv) and the Python standard library. It needs no GPU, datasets or checkpoints.
+
+```bash
+python -m scripts.va_sri.axis_ablation
+```
+
+Both encoders start each layer with temporal attention and retain the same local convolution across variables. Only the second attention block changes axis. With the visibility bias and variable-pair prior disabled in both arms, mean standardized MSE fell from **0.06613067** (T+T) to **0.04583212** (T+V), a **30.69%** reduction. T+V had lower MSE in all 15 pairs. The full model in Table 1 includes both bias terms and is reported separately.
+
+- [Train the matched encoders and aggregate new runs](docs/axis_ablation.md)
+- [Baseline configurations and mask check](docs/baselines.md)
+
 ## Environment
 
-Run the commands below from the repository root. The experiments used Linux, Python 3.10.19, PyTorch 2.9.0 with CUDA 13.0, and an NVIDIA RTX 5090. The main model needs the packages in `requirements-core.txt`. For VA-SRI and the SAITS, TimesNet and Crossformer baselines, install the main environment with PyPOTS 0.4.1.
+Run the commands below from the repository root. The experiments used Linux, Python 3.10.19, PyTorch 2.9.0 with CUDA 13.0, and an NVIDIA RTX 5090. The main model and both attention controls use `requirements-core.txt`. The SAITS, TimesNet and Crossformer baselines also need PyPOTS 0.4.1.
 
 ```bash
 python3.10 -m venv .venv
 source .venv/bin/activate
 python -m pip install torch==2.9.0 --index-url https://download.pytorch.org/whl/cu130
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-core.txt
+# Additional dependency for SAITS, TimesNet and Crossformer
+python -m pip install pypots==0.4.1
 ```
 
 TimeMixer++ and iTransformer use PyPOTS 1.5. To run those two baselines, create a second environment.

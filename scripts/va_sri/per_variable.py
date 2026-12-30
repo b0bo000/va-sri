@@ -32,8 +32,7 @@ def per_var_mae(run):
     cfg = json.loads((run / "config.json").read_text())
     _, _, test, scaler = load_splits(cfg["dataset"])
     c = test.shape[1]
-    model = VASRI(c, seed=cfg["seed"], identity=not cfg["no_identity"], vga=cfg["vga"])
-    model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["model"])
+    model = VASRI.from_run(c, cfg, run / "best.pt")
     model.eval()
     std = torch.as_tensor(scaler.std, dtype=torch.float64)
     ds = ImputationDataset(test, mode="test", **mask_kwargs(argparse.Namespace(**cfg)))

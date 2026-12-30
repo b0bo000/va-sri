@@ -1,7 +1,7 @@
 """Finetune VA-SRI on one dataset (optionally from a pretrained trunk).
 
-The loop reproduces scripts/sri_variable_axis_training/train.py (seeding,
-loaders, loss, selection), so --vga off --no-pretrain matches the 09-27 runs.
+The default second block attends across variables, even with --vga off.
+Use --second-axis time --vga off for the matched temporal control.
 
 Example:
   python -m scripts.va_sri.train --dataset ETTh2 --seed 42 --vga off \
@@ -70,6 +70,8 @@ def main():
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--vga", default="off", choices=("off", "beta", "beta_g"))
+    ap.add_argument("--second-axis", default="variable", choices=("variable", "time"),
+                    help="axis of the second attention block per layer (Table B4)")
     ap.add_argument("--no-identity", action="store_true")
     ap.add_argument("--init", type=Path, help="pretrained trunk (pretrain.py output)")
     ap.add_argument("--eval-test", action="store_true")
@@ -94,6 +96,8 @@ def main():
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
+    if args.second_axis == "time" and args.vga != "off":
+        ap.error("--second-axis time requires --vga off")
     if (args.out / "result.json").exists():
         raise SystemExit(f"{args.out} already completed")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -122,14 +126,14 @@ def main():
 
     seed_everything(args.seed)
     model = VASRI(channels, seed=args.seed, identity=not args.no_identity, vga=args.vga,
-                  input_fill=args.input_fill, output=args.output)
+                  input_fill=args.input_fill, output=args.output, second_axis=args.second_axis)
     absolute = args.output == "absolute"
     if args.init:
         loaded = load_shared(model, torch.load(args.init, map_location="cpu", weights_only=True)["shared"])
         print(f"[init] loaded {len(loaded)} shared tensors from {args.init}", flush=True)
     model.to(device)
     n_params = sum(p.numel() for n, p in model.named_parameters() if not n.startswith("base.proj."))
-    print(f"[model] {args.dataset} C={channels} vga={args.vga} params={n_params}", flush=True)
+    print(f"[model] {args.dataset} C={channels} vga={args.vga} second_axis={args.second_axis} params={n_params}", flush=True)
 
     seed_everything(ft_seed)
     std = torch.as_tensor(scaler.std, dtype=torch.float64, device=device)
@@ -199,7 +203,7 @@ def main():
         improved = metrics[args.select] < best
         if improved:
             best, best_epoch, bad = metrics[args.select], epoch + 1, 0
-            torch.save({"model": scored.state_dict()}, args.out / "best.pt")
+            torch.save({"model": scored.state_dict(), "second_axis": args.second_axis}, args.out / "best.pt")
         else:
             bad += 1
         row = {"epoch": epoch + 1, "loss": total / nb, "val": metrics, "best": improved,
@@ -212,6 +216,7 @@ def main():
 
     model.load_state_dict(torch.load(args.out / "best.pt", map_location=device, weights_only=True)["model"])
     result = {"dataset": args.dataset, "seed": args.seed, "vga": args.vga,
+              "second_axis": args.second_axis,
               "schedule": args.schedule, "ema": args.ema, "patience": args.patience,
               "identity": not args.no_identity, "init": str(args.init) if args.init else None,
               "params": n_params, "best_epoch": best_epoch, "epochs_run": epoch + 1,

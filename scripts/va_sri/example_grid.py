@@ -30,9 +30,7 @@ QUANTILES = (0.25, 0.5, 0.75)
 def load_model(run):
     cfg = argparse.Namespace(**json.loads((run / "config.json").read_text()))
     _, _, test, _ = load_splits(cfg.dataset)
-    m = VASRI(test.shape[1], seed=cfg.seed, identity=not cfg.no_identity, vga=cfg.vga,
-              input_fill=cfg.input_fill, output=cfg.output)
-    m.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["model"])
+    m = VASRI.from_run(test.shape[1], vars(cfg), run / "best.pt")
     return m.eval(), cfg, test
 
 

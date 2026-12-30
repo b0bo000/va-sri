@@ -2,9 +2,9 @@
 variable attention (VGA).
 
 Built on the 2026-09-27 variable-axis predictor
-(`scripts.sri_variable_axis_ssl.model.build_model`). With VGA disabled the
-forward pass is the original one, so earlier no-SSL/legacy-SSL runs remain
-valid reference arms.
+(`scripts.sri_variable_axis_ssl.model.build_model`). The original forward pass
+uses second_axis="variable" and vga="off". The matched time-axis control
+retains the local cross-variable refiner and changes only the second block.
 
 VGA adds, in every variable-attention block and head h, an additive logit bias
     beta_h * log(v[c'] + eps) + G_h[c, c']
@@ -37,10 +37,15 @@ def run_layer(layer, x: torch.Tensor, attn_bias: torch.Tensor | None) -> torch.T
 class VASRI(nn.Module):
     def __init__(self, channels: int, *, seed: int, identity: bool = True,
                  vga: str = "off", eps: float = 1e-3,
-                 input_fill: str = "skeleton", output: str = "residual"):
+                 input_fill: str = "skeleton", output: str = "residual",
+                 second_axis: str = "variable"):
         super().__init__()
         if vga not in VGA_MODES:
             raise ValueError(f"vga must be one of {VGA_MODES}")
+        if second_axis not in ("time", "variable"):
+            raise ValueError("second_axis must be time or variable")
+        if second_axis == "time" and vga != "off":
+            raise ValueError("The temporal control requires vga=off")
         # Factorial switches (defaults = VA-SRI). "zero" feeds the zero-filled
         # values instead of the skeleton; "absolute" predicts values directly
         # instead of a residual on the skeleton and does not copy observations.
@@ -49,6 +54,9 @@ class VASRI(nn.Module):
         self.input_fill, self.output = input_fill, output
         # Same construction (and RNG consumption) as the 09-27 experiments.
         self.base = build_base(channels, identity=identity, seed=seed)
+        # Switch after construction so both arms start with identical parameters.
+        if second_axis == "time":
+            self.base.variant = "time_time"
         self.channels, self.vga, self.eps = channels, vga, eps
         heads = self.base.n_heads
         layers = self.base.num_layers
@@ -63,6 +71,22 @@ class VASRI(nn.Module):
                     # U random, V zero: G starts at 0 but receives gradients.
                     self.vga_u = nn.Parameter(0.02 * torch.randn(layers, heads, channels, LOW_RANK))
                     self.vga_v = nn.Parameter(torch.zeros(layers, heads, channels, LOW_RANK))
+
+    @classmethod
+    def from_run(cls, channels, cfg, checkpoint):
+        """Restore the attention axis as well as the weights (identical shapes)."""
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        # Archived T+T configs used 'variant'. Older standard runs had no axis key.
+        legacy_axis = "time" if cfg.get("variant") == "time_time" else "variable"
+        axis = cfg.get("second_axis", legacy_axis)
+        if saved.get("second_axis", axis) != axis:
+            raise ValueError(f"{checkpoint}: attention axis disagrees with config.json")
+        model = cls(channels, seed=cfg["seed"], identity=not cfg["no_identity"],
+                    vga=cfg["vga"], second_axis=axis,
+                    input_fill=cfg.get("input_fill", "skeleton"),
+                    output=cfg.get("output", "residual"))
+        model.load_state_dict(saved["model"])
+        return model
 
     # ------------------------------------------------------------------ utils
     def patch_visibility(self, mask: torch.Tensor) -> torch.Tensor:
@@ -99,6 +123,8 @@ class VASRI(nn.Module):
     # ---------------------------------------------------------------- forward
     def encode(self, skeleton: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         b = self.base
+        if b.variant == "time_time":
+            return b._encode_skeleton(skeleton, mask)
         bsz, _, c = skeleton.shape
         values = skeleton.transpose(1, 2).reshape(bsz * c, 1, b.seq_len)
         vmask = mask.transpose(1, 2).reshape(bsz * c, 1, b.seq_len)

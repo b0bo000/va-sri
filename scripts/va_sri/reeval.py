@@ -31,15 +31,17 @@ def main(runs):
         cfg = json.loads((run / "config.json").read_text())
         _, val, test, scaler = load_splits(cfg["dataset"])
         channels = val.shape[1]
-        model = VASRI(channels, seed=cfg["seed"], identity=not cfg["no_identity"], vga=cfg["vga"],
-                      input_fill=cfg.get("input_fill", "skeleton"), output=cfg.get("output", "residual"))
-        model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["model"])
+        model = VASRI.from_run(channels, cfg, run / "best.pt")
         model.to(device)
         kw = mask_kwargs(argparse.Namespace(**cfg))
         std = torch.as_tensor(scaler.std, dtype=torch.float64, device=device)
         check = cfg.get("output", "residual") == "residual"
         ft_seed = 10_000_000 + cfg["seed"]
-        res["val_full"] = evaluate(model, make_loader(ImputationDataset(val, mode="val", **kw), False, ft_seed + 1),
+        val_set = ImputationDataset(val, mode="val", **kw)
+        # A smoke run validates on the first N windows. Compare the same windows.
+        if cfg.get("max_train_windows"):
+            val_set = torch.utils.data.Subset(val_set, range(min(len(val_set), cfg["max_train_windows"])))
+        res["val_full"] = evaluate(model, make_loader(val_set, False, ft_seed + 1),
                                    std, device, channels, check)
         assert abs(res["val_full"]["mse"] - res["val"]["mse"]) <= 1e-3 * res["val"]["mse"], "val mismatch (beyond CPU/GPU rounding)"
         if "test" in res:

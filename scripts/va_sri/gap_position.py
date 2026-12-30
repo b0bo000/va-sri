@@ -54,9 +54,7 @@ def evaluate(run: Path, with_skeleton: bool):
     args = argparse.Namespace(**cfg)
     _, _, test, _ = load_splits(args.dataset)
     c = test.shape[1]
-    model = VASRI(c, seed=args.seed, identity=not args.no_identity, vga=args.vga,
-                  input_fill=args.input_fill, output=args.output)
-    model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["model"])
+    model = VASRI.from_run(c, cfg, run / "best.pt")
     model.eval()
     loader = make_loader(ImputationDataset(test, mode="test", **mask_kwargs(args)), False, 0)
     sums = {"model": [0.0, 0.0], "skeleton": [0.0, 0.0]}
