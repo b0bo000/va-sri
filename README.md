@@ -48,16 +48,35 @@ python -m scripts.va_sri.train \
 
 The output directory contains `config.json`, `epochs.jsonl`, `best.pt` and `result.json`. In the recorded ETTh2 run, `test.std_mse` was **0.025800**, `test.mse` was **1.884055** on the original scale, and `test.targets` was **569,352**.
 
-### Main comparison
+## VA-SRI results in the manuscript
 
-Repeat the run with seeds 42–46 and a separate output directory for each dataset and seed. Use 200 epochs for ETTh1 and ETTh2 and 100 for ETTm1, ETTm2 and Weather. The table gives the five-seed mean masked MSE from the recorded VA-SRI test runs.
+### Main and extended comparisons (Tables 1 and 2)
+
+**Table 1** compares deterministic methods over seeds 42, 43 and 44. **Table 2** extends the comparison to additional methods using seed 42 alone. Its VA-SRI row reuses the seed 42 runs from Table 1. Both tables use independent 24-step gaps in 96-step windows.
+
+| Table | Seeds | Standardized error | ETTh1 | ETTh2 | ETTm1 | ETTm2 | Weather | Mean |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 42–44 | MSE | 0.10646 | 0.02558 | 0.04046 | 0.01245 | 0.04376 | 0.04574 |
+| 1 | 42–44 | MAE | 0.18486 | 0.10365 | 0.11733 | 0.06765 | 0.06274 | 0.10725 |
+| 2 | 42 | MSE | 0.10575 | 0.02580 | 0.04044 | 0.01233 | 0.04462 | 0.04579 |
+| 2 | 42 | MAE | 0.18428 | 0.10341 | 0.11728 | 0.06767 | 0.06503 | 0.10753 |
+
+Use a separate output directory for each dataset and seed. Train for 200 epochs on ETTh1 and ETTh2 and 100 on ETTm1, ETTm2 and Weather. For each dataset, average `test.std_mse` and `test.std_mae` from `result.json` over the indicated seeds. The last column is the unweighted mean of the five dataset values, computed before rounding.
+
+### Archived five-seed comparison (Appendix C, Table C2)
+
+Table C2 includes two additional VA-SRI runs per dataset (seeds 45 and 46). For example, the standardized MSE on ETTh1 is 0.10646 over three seeds in Table 1 and 0.104464 over five seeds here. The values below retain six decimal places. Table C2 rounds them for display.
 
 | Scale | ETTh1 | ETTh2 | ETTm1 | ETTm2 | Weather |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Standardized | 0.104464 | 0.025854 | 0.040701 | 0.012423 | 0.043550 |
 | Original | 1.436206 | 1.860053 | 0.536532 | 0.688310 | 419.888032 |
 
-To run the main SAITS-blocksup comparison for the same ETTh2 seed, use the PyPOTS 0.4.1 environment. The paper also reports a separate SAITS MAE-only row, obtained by omitting `--mse_mae_loss` and selecting a separate checkpoint path. The MSE+MAE checkpoint saved here is also an input to Figure 2.
+Baseline settings can also differ between tables. For example, ImputeFormer uses a fixed configuration in Table C2 and a tuned learning rate in Table 1.
+
+### Baseline example
+
+The following command runs SAITS-blocksup on ETTh2 with seed 42 in the PyPOTS 0.4.1 environment. It uses the MSE+MAE loss from Table 1 and row (a) of SAITS-blocksup in Table C2. For the MAE-only variant in row (b) of Table C2, omit `--mse_mae_loss` and choose a separate checkpoint path.
 
 ```bash
 mkdir -p experiments/va_sri/final/saits_ckpt_etth2_s42
@@ -78,7 +97,9 @@ python -m scripts.va_sri.make_jobs phase28
 python -m scripts.va_sri.make_jobs phase29
 ```
 
-Phase 28 covers the validation sweep and earlier controls. In the archived 0.0003 learning-rate, MSE-only arm, checkpoint selection used original-scale validation MSE and included seed 44. The tuning table uses the standardized validation scores for seeds 42 and 43 from those checkpoints. The other five tuning arms selected checkpoints on standardized validation MSE. Phase 29 contains the five-seed main comparison, the Electricity runs, the MSE-only comparison, gap-length and mask-pattern experiments, and ablations. To reproduce one manifest entry with its recorded settings, run its `cmd` from the repository root. The following example runs the ETTh1 main comparison for seed 42.
+Phase 28 covers the validation sweep and earlier controls. In the archived 0.0003 learning-rate, MSE-only arm, checkpoint selection used original-scale validation MSE and included seed 44. The tuning table uses the standardized validation scores for seeds 42 and 43 from those checkpoints. The other five tuning arms selected checkpoints on standardized validation MSE.
+
+Phase 29 lists the VA-SRI runs for Tables 1, 2 and C2 as `ft_<dataset>_s<seed>_none_beta_g_final3` (lowercase dataset name). Select the five datasets and seeds shown above for the table of interest. The manifest also includes Electricity, MSE-only controls, gap-length and mask-pattern experiments, and ablations. The example below runs the ETTh1 job for seed 42 from the repository root.
 
 ```bash
 python - <<'PY'
@@ -101,7 +122,11 @@ python -m scripts.va_sri.make_jobs phase26
 python -m scripts.va_sri.make_jobs phase27
 ```
 
-With the relevant run outputs in place, aggregate the tables and build the data for Figures 2 and 3. The inference step reads trained checkpoints for the example windows and gap profiles. A missing seed leaves the corresponding aggregate cell marked `--`. The ImputeFormer, BRITS-strict, M-RNN-strict and GP-VAE-strict rows use the original frozen comparison table when it is available.
+### Archived tables and plots
+
+The commands below aggregate the archived results and draw the example windows and gap profiles from an earlier manuscript. The filenames `Fig2.pdf` and `Fig3.pdf` follow the earlier numbering. In the revised manuscript, Figure 2 shows the architecture and Figure 3 compares imputed trajectories using seed 43.
+
+The inference step reads trained checkpoints. A missing seed leaves the corresponding aggregate cell marked `--`. The ImputeFormer, BRITS-strict, M-RNN-strict and GP-VAE-strict rows use the original frozen comparison table when it is available.
 
 ```bash
 python -m scripts.va_sri.linear_baseline
